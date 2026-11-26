@@ -24,12 +24,28 @@ include_guard(GLOBAL)
 # 模板与本文件同目录（cmake/）
 set(PIPLUGIN_VERSION_RC_TEMPLATE "${CMAKE_CURRENT_LIST_DIR}/version_dll.rc.in")
 
+# VS 多配置生成器下默认不挂版本资源：file(GENERATE) 的输出名带 $<CONFIG>，而（旧版）
+# CMake 的 VS 生成器在生成期的「源文件是否存在」检查里会把 $<CONFIG> 求值为空，报
+#   Cannot find source file: .../<target>_version_.rc
+# Ninja 与 Ninja Multi-Config 没有这个问题；VS 2022 + CMake 3.31.4 也实测正常，但内网
+# 机器上的 CMake 会失败。版本资源只是 PE 属性页里的元数据，缺了不影响运行与链接，
+# 所以默认跳过而不是让整个配置失败；确认本机 CMake 正常时可
+# -DPI_PLUGIN_VERSION_RESOURCE_VS=ON 打开。
+option(PI_PLUGIN_VERSION_RESOURCE_VS
+       "Visual Studio 生成器下也生成 Windows 版本资源（旧版 CMake 会报源文件缺失）"
+       OFF)
+
 function(piplugin_add_version_resource target file_description)
     if(NOT WIN32)
         return()   # 版本资源是 PE 文件的概念：非 Windows 平台不生成、不挂载
     endif()
     if(NOT TARGET ${target})
         message(FATAL_ERROR "piplugin_add_version_resource: 目标 '${target}' 不存在")
+    endif()
+    if(CMAKE_GENERATOR MATCHES "Visual Studio" AND NOT PI_PLUGIN_VERSION_RESOURCE_VS)
+        pi_tar_msg(STATUS ${target}
+                   "VS 生成器下跳过 Windows 版本资源（用 Ninja 构建或 -DPI_PLUGIN_VERSION_RESOURCE_VS=ON）")
+        return()
     endif()
     get_target_property(_already_done ${target} PIPLUGIN_VERSION_RESOURCE)
     if(_already_done)
