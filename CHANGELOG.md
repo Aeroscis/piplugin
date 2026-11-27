@@ -42,6 +42,11 @@ and `pi_descriptor_find_property()` already treats a plugin `minor < 3` as
 "the pre-properties descriptor layout", so nothing else needed a 0.3.0 of its
 own.
 
+## [Unreleased]
+
+Nothing yet. Add entries here as work lands; they move under the next version
+when it is cut.
+
 ## [0.6.0]
 
 ### Breaking — plugins and hosts must be rebuilt together
@@ -101,6 +106,157 @@ into a 0.6 host (and vice versa) — recompile both sides together.
   plugins and the headless examples dropped their "return `PI_E_NOINTERFACE`"
   stubs.
 
+- **The family entry is now the documented one, and it is actually verified (ECO-04).** This
+  repository documented `find_package(pi)` + `pi::plugin` as the way to consume the install
+  tree, but the consumer fixture - and with it all three verification phases - used
+  `find_package(piplugin)`, so the documented entry was never executed by anything. It now
+  follows the family convention the sibling projects use
+  (`find_package(dcs COMPONENTS baseutils)` -> `dcs::baseutils`):
+  `find_package(pi REQUIRED COMPONENTS base plugin plugin_host ...)`, where a component name
+  is the member of `pi::<member>` and `base` names the root layer. Making it the tested
+  entry surfaced two real defects. The umbrella read its component list from
+  `pi_FIND_COMPONENTS` instead of `${CMAKE_FIND_PACKAGE_NAME}_FIND_COMPONENTS`, so
+  `find_package(piplugin COMPONENTS ...)` silently ignored every component request. And the
+  failure guard added with the pibase version range tested `<pkg>_FOUND`, which
+  `find_package()` sets to true only *after* the config file has finished: during processing
+  it is empty, so the guard fired on success and skipped every optional component (the
+  install-tree consumer then died compiling `pi_event_router.h`). The core config now
+  reports its own `PI_PLUGIN_CORE_IMPORTED`, unknown components are refused with the list of
+  the known ones, and `src/cmake/piForwardConfig.cmake.in` no longer sets `pi_FOUND TRUE`
+  unconditionally - that would have erased the umbrella's own verdict. Phases A and C of
+  `scripts/verify_package.ps1` pin the family entry and phase B the package-name entry (a
+  conan package has no `lib/cmake/pi/`), and the consumer now links `pi::base` explicitly
+  instead of relying on it arriving through `pi::plugin`.
+
+- **The family root layer's pin lived in four places, and none of them was compared with
+  another (ECO-04).** The commit `scripts/fetch_pibase.ps1` checked out, the version
+  `conanfile.py` required, whatever CI cloned, and - on the consumer side - nothing at all.
+  They now read one file, `pibase.pin` at the repository root, which holds the full
+  40-character commit (a shortened id cannot be fetched by itself, and CI fetches exactly
+  that commit) plus the version that commit declares; `fetch_pibase.ps1` compares the
+  checkout's `PI_BASE_VERSION_STRING` against the pin, so the file cannot claim one version
+  while pinning a commit that declares another, and `-RequirePin` still moves a checkout
+  that sits somewhere else back onto the pin. The recipe reads the pin through Conan 2's
+  `exports`, not `exports_sources`: `requirements()` runs while the cache recipe folder
+  holds only the recipe, so an exported *source* is not there yet, and registering it only
+  in `exports_sources` fails the graph step with `pibase.pin not found`. CI stopped
+  following pibase's default branch - it fetches the pinned commit and refuses a commit
+  whose version contradicts the pin - so a green pipeline and a green local run now verify
+  the same base layer.
+
+- **The installed package config accepted any pibase of the same major version.** It
+  stated no range at all, and the range cannot come from `find_package(pibase <version>)`:
+  pibase's own version file (`COMPATIBILITY SameMajorVersion`) and the one Conan's
+  CMakeDeps writes are both SameMajorVersion, so `0.1` accepts `0.2.0` - the release that
+  may rename things. `pipluginConfig.cmake` now carries the range it was built against
+  (from `pibase.pin`, via `src/piplugin/CMakeLists.txt`) and reports a mismatch as "package
+  not found", the way CMake's own version check does. The comparison sits **after** the
+  targets include on purpose: placed before it, its early return leaves `pi::plugin`
+  undefined and the umbrella's optional-component targets overwrite the message with
+  "missing imported targets" - which is what the first attempt did, and how it was found
+  (a prefix whose pibase reports 0.2.0 now stops with "piplugin was built against pibase
+  0.1.0 (accepts >= 0.1.0, < 0.2.0), but pibase 0.2.0 was found").
+
+- **The default install prefix is the build system's job now (W-09).** It used to be
+  pinned by a hand-written `conan-default-local` preset living in the committed
+  `CMakeUserPresets.json`, which meant only somebody who kept that file got the sane
+  default (`<build>/install`) instead of `C:/Program Files/piplugin` - where an
+  unprivileged `cmake --install` fails outright (ECO-04). That file is no longer
+  tracked (see the W-09 entry under *Added*), so the pin moved into the root
+  `CMakeLists.txt`: when CMake itself initialized the prefix
+  (`CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT`), it becomes `<build>/install`, and
+  an explicit prefix from the user, Conan or a toolchain is still respected verbatim.
+  All three flows - Conan, plain CMake, cpack - now behave the same way.
+
+- **Qt is no longer hard-coded (ECO-05).** See the 0.4.0 entry for the switch
+  description - it landed after that section was written, so it is recorded here:
+  the discovery order is `PI_QT_PREFIX` -> `Qt5_DIR`/`CMAKE_PREFIX_PATH` (including
+  the environment, and PATH on Windows), the maintainer's usual location is only a
+  hint when nothing else is given, and a missing Qt disables the four Qt targets
+  with an actionable message instead of breaking the configure.
+
+- **The documents were audited against the repository, and the eleven places where
+  they disagreed were fixed.** A full pass compared every statement that can be
+  checked against what is actually in the tree. The unit suite is **210** assertions
+  now (plus `unit_threads` 70 and `unit_cpp` 52), not the 109 that `README.md`,
+  `docs/README.en.md` and `docs/todo/tests.md` still claimed; `ctest` is 21 cases.
+  `host_kits/core/pi_host_session.h` still said the `api_version` gate had not landed
+  and that `pi_api_version_compatible` did not exist - it is in `pi_host_session_load`
+  with a ctest case; `docs/design/architecture.md` still quoted the hard-coded Qt
+  path that ECO-05 removed, still said "three hosts and two plugins", and still
+  labelled three IIDs "1.1.0 additions" (a version this project never had, and one
+  `src/pi_plugin_unknown.c` comment repeated). `docs/todo/README.md`'s summary still
+  listed W-07/W-08/W-09 as open work that the topic files had already closed.
+  Tracked files - including four comments in `host_kits/` - pointed at the release
+  roadmap and the dispatch board, both of which are untracked working documents, so
+  a fresh clone got a dead link; those references now point at `host_kits/README.md`
+  and the equivalent design notes instead. (Both files stay untracked on purpose.) `docs/tutorial/quickstart.md`'s FAQ numbered its entries 4.1-4.8 under a
+  "5. Common problems" heading, and its CI section described one job where there are
+  three. The English README had neither the preset-based configure nor the
+  `examples/` row. `docs/todo/tests.md` #7 pointed at a `g_frameLatencyWaitable` in
+  the test host; it lives in `host_kits/dx11` now. Two gaps in the roadmap's mapping
+  table were closed: `build.md` #6 (library naming) had no mapping at all, and
+  `build.md` #1's "Conan package ships no LICENSE" leftover was silently resolved by
+  W-08. Freeze-review finding F6 is fixed, so it moved from "open before 1.0" to
+  "fixed". Nothing in the code changed except two comments.
+
+- **The conventions behind these documents are in the repository now, and two
+  build/test traps are written down.** `CONTRIBUTING.md` records what until now
+  lived only in a private working note: the `docs/design` / `docs/tutorial` /
+  `docs/todo` split and how to tell them apart, the rule that a finished todo item
+  hands its general knowledge to a standalone `docs/design/` document and keeps
+  only a conclusion plus a link, the language split (`docs/` Chinese,
+  `CHANGELOG.md` English, English conventional commit subjects), and the commit
+  discipline (explicit pathspecs, never `git add -A`, the one-off planning
+  documents stay untracked so tracked documents must not name them, `.workbuddy/`
+  stays ignored). `docs/tutorial/quickstart.md` gained 5.9 - `cmake --build` can
+  stall silently after the root `CMakeLists.txt` changes, because the build first
+  triggers a nested CMake regeneration; configure explicitly once and it proceeds
+  - and a note that `verify.ps1`'s documentation-drift step reports a false failure
+  outside a git checkout, since it scans `git ls-files '*.md'`.
+  `scripts/verify_asan.ps1`'s header now names the two log lines that are expected
+  noise (LNK4044 / LNK4300) and how a startup failure presents itself - every case
+  failing its regex and `0% tests passed`, which reads like broken assertions
+  rather than a runtime that never started. `docs/todo/tests.md` #4 records the
+  environmental degradation that makes the imgui cases time out in a long session
+  - which is why a change is evidenced by one full `ctest` run taken right after
+  it, not by re-running later.
+  `scripts/probe_x11_native_window.sh` is the Xlib probe behind
+  `docs/todo/platform.md` #5, committed so the next change to `PiNativeWindow`
+  can re-run it instead of trusting a number in a document.
+
+- **The documents are a snapshot of the repository again, not an archive.** The five
+  topic todo files were 79-91% finished-item text: each entry kept the wording of the
+  plan it replaced underneath its status note. That was history living in live
+  documents, and it cost real money in the last audit - the preserved text is exactly
+  where the stale "109 assertions", "no CI configuration" and "the api_version gate has
+  not landed" statements were found. A finished entry now carries only what is true
+  today: a `> **结论**` block saying what exists and where it is verified, plus a
+  pointer at the design document that owns the mechanism. Everything else moved:
+  general knowledge into `docs/design/` (the Xlib probe behind `platform.md` #5 is
+  `scripts/probe_x11_native_window.sh` now, and the "why two distinct plugin modules"
+  rationale behind the imgui concurrency case reached `docs/design/adapter-spec.md`
+  §8), evidence into the entry point that reproduces it (the ASan log-reading notes
+  live in `scripts/verify_asan.ps1`'s header), and the rest of the plan into git and
+  into this file. Open items that were buried inside finished entries are entries of
+  their own now: `build.md` #8 (the three packaging leftovers) and #9 (the
+  unscheduled toolchain-file question). `docs/todo/README.md` is the list of open
+  items plus the calls only the maintainer can make - the four pending decisions that
+  until now existed only in an untracked dispatch board (ABI 2.0 timing, the
+  clang-tidy check set, Qt runtime redistribution, the dual-home contingency) are in
+  the tracked tree for the first time. `docs/todo/install-design-review-prompt.md` is
+  deleted: it was a spent prompt for an external model, and its own header said the
+  situation it described no longer held.
+
+- **The documentation-drift check has no hiding place left.** Its done-marker
+  exemption existed for one reason - to let the todo files keep that finished-item
+  wording - so the exemption, the `done_markers` key and the paragraph in
+  `doc_drift_rules.json` that explained it are gone. A finished entry is a statement
+  about today and is checked like any other sentence; `CHANGELOG.md` stays excluded
+  because it is the one document whose subject is the past. The check was run with
+  the exemption disabled before removing it (clean either way) and after removing it:
+  clean over 36 scanned documents.
+
 ### Added
 
 - `tests/test_plugin_multiview` + ctest `multi_view_one_plugin_two_containers`:
@@ -111,131 +267,6 @@ into a 0.6 host (and vice versa) — recompile both sides together.
   detach each, release the host's provider reference, unload, and the plugin
   reporting **zero live views** in `terminate`. Toolkit-free on purpose: it tests
   the bookkeeping, not rendering.
-
-## [0.5.0]
-
-### Changed
-
-- **This library's own names now carry its own prefix, and the vocabulary shared
-  across the family moved out to the base layer `pibase`.** Two changes that
-  belong in one entry, because the first is what made the second visible.
-
-  *Names.* Every identifier this library defines is now `pi_plugin_*` (functions)
-  / `PiPlugin*` (types) / `PI_PLUGIN_*` (macros). The bare `pi_` / `Pi` / `PI_`
-  prefix is reserved for vocabulary the whole family shares, so a reader can tell
-  from the identifier alone whether a name is family-level or this library's. In
-  practice everything a host or plugin author writes is affected:
-  `pi_module_load` -> `pi_plugin_module_load`, `PiServiceOption` ->
-  `PiPluginServiceOption`, `PI_CAP_OPTIONAL` -> `PI_PLUGIN_CAP_OPTIONAL`,
-  `pi_event_deliver` -> `pi_plugin_event_deliver`. `PI_EXPORT` becomes
-  `PI_PLUGIN_API`, and `PI_PLUGIN_EXPORT` (which exports a *plugin's* entry point)
-  becomes `PI_PLUGIN_ENTRY_EXPORT` so it stops reading like its new neighbour.
-  Not renamed, because they were already right: `pi_plugin_entry`,
-  `PI_PLUGIN_API_VERSION`, `PiPluginDescriptor`, `IPiPluginFactory`, and the
-  `pi_plugin_*.h` file names.
-
-  *Layer.* The family-level vocabulary - the result-code list, `PiGuid`,
-  `PiNativeWindow`, `IPiUnknown` with its reference counting and `PI_IID_UNKNOWN`,
-  and the ABI/platform plumbing (`PI_CALL`, `PI_EXPORT`, `PI_IMPORT`,
-  `PI_LOCAL`, `PI_PLATFORM_*`) - now comes from the header-only `pibase` package
-  as `<pibase/pi_base.h>`. `pi_plugin_unknown.h` is gone: its entire contents
-  were family vocabulary. Six symbols therefore leave this library's export
-  surface - `pi_guid_equal`, `pi_refcounted_init`,
-  `pi_refcounted_init_with_destroy`, `pi_refcounted_add_ref`,
-  `pi_refcounted_release` and the `PI_IID_UNKNOWN` data symbol - because they
-  are `static inline` or header constants now. Consumers need
-  `find_package(pibase)` (or the Conan package) reachable; the exported target
-  already carries that dependency.
-
-  The result-code partition that previously existed only in prose is now
-  recorded in the header with the codes: app and plugin error codes take values
-  <= -100, and an interface that needs an "accepted, result later" success state
-  must introduce a **positive** result code, because `PI_SUCCEEDED` /
-  `PI_FAILED` decide by sign and a negative "pending" would make `PI_FAILED`
-  answer its own question wrongly.
-
-  *Rebuild everything together.* The entry point's name is unchanged
-  (`pi_plugin_entry` is still `pi_plugin_entry`), but the names of the exported
-  symbols a plugin imports changed, so a module built against 0.4 will not load
-  into a 0.5 host. That is the ordinary pre-1.0 rule above: hosts and plugins
-  move as a set across an `x` release. Nothing about the vtable layouts, the
-  descriptor layout, or the descriptor's `api_version` semantics changed.
-
-## [Unreleased]
-
-### Fixed
-
-- **Unloading a Qt plugin no longer crashes the host when the unload is
-  dispatched from inside the kit's own event pump.** A Qt host drives the
-  plugin with `pi_plugin_on_idle()`, and that call pumps host events through
-  `processEvents()`. The host's zero-interval idle timer means the process
-  spends most of its wall-clock time inside that nested pump, so a click on
-  the host's "Unload" button is usually dispatched *there*: the seven-step
-  teardown runs reentrantly, and its `pi_plugin_module_unload()` calls
-  `FreeLibrary()` on the plugin DLL - which also unmaps the kit DLL, since the
-  kit is only the plugin's dependency and its reference count drops to zero.
-  Windows does not defer the unmap for a thread that is executing inside the
-  module, so when `processEvents()` returned, execution continued at a return
-  address in `pi_plugin_qt_on_idle()` - now unmapped. Windows Error Reporting
-  recorded exception 0xc0000005 with the faulting module reported as
-  `piplugin_qt.dll_unloaded`, Release RVA 0x12c6 and Debug RVA 0x52bb - both
-  the epilogue right after that `processEvents()` call - and the host log
-  stopped at the last unload line with nothing after it. `--selftest` could
-  never see this: no user input arrives during its pump, so the repro needs a
-  real click while the pump is hot.
-
-  The fix is in the kit, not the host. Before the first view is created - the
-  first moment kit code can sit on the stack while host code runs below it -
-  the kit pins its own module with `GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN)`.
-  From then on the module stays mapped until process exit, the same way a Qt
-  host's own Qt DLLs stay mapped, so any reentrant unload unwinds through
-  mapped code. The seven-step unload sequence is still what destroys every Qt
-  object before the plugin's module goes away; the pin only keeps the kit's
-  code alive across the unwind. A load - unload - load cycle reuses the same
-  module state instead of remapping the kit.
-
-  Cost: the kit DLL and the Qt runtime it shares stay resident for the rest of
-  the process, tens of kilobytes of code. Verified by driving the real GUI:
-  unload, reload and a second unload clicked while the pump was hot - two full
-  teardowns with the `FreeLibrary()` included - with the host alive throughout
-  and no new crash record in the event log; ctest passes in both
-  configurations. The imgui plugin in the same host does not pump from
-  `on_idle()`, so it never had this exposure.
-
-- **A Qt host can run a Qt plugin through the adapter kit again (W-06 revisited).**
-  The recorded conclusion was that the combination is "unusable, use direct
-  integration instead", and it was treated as a Qt limitation. It was not: the
-  kit called `new QApplication` unconditionally, so in a host that already owned
-  one the trace stopped at `attach: enter` and never reached the plugin's widget
-  factory. Qt does allow only one application object per process, but that never
-  required the kit to own it - `g_app` was only ever created, destroyed and
-  null-checked, while every actual Qt drive point (`processEvents` in
-  `on_idle`, `postEvent` in the post marshaller) already went through
-  `QCoreApplication::instance()`. The kit now records `g_app_owned`: an existing
-  application is adopted (thread recorded, object never destroyed), and only one
-  the kit created is torn down with the last view. Both routes are valid now -
-  the kit for plugins that must also load into non-Qt hosts, direct integration
-  for plugins that only serve Qt hosts - and which to use is a packaging
-  decision, not a capability one.
-
-  Two things measured while doing it, both recorded where they bite.
-  `qobject_cast<QApplication*>` on the existing application is **not** usable
-  here: the kit is a separate DLL and the host may bring its own copy of Qt's
-  static RTTI data, and the result was a deadlock inside `attach` whose trace
-  looked exactly like the old symptom - `QObject::inherits("QApplication")`
-  compares meta-object names and works across the boundary. And an incremental
-  build can leave a stale kit DLL in `bin/<Config>` that the next `ctest` run
-  picks up, which is how a "restored but still red" state appeared; a
-  `--clean-first` rebuild is what makes the result trustworthy.
-
-  Regression: `qt_host_loads_qt_plugin` (Qt host × Qt plugin, attach through the
-  kit, detach, full seven-step unload, exit code as the verdict - the GUI host
-  gets a `--selftest` path because otherwise nothing can assert on unload).
-  Verified by breaking adoption on purpose: forcing a second `QApplication`
-  makes the case hang, which is the behaviour that used to be called
-  "unusable".
-
-### Added
 
 - **Linux is compiled by CI now, and getting there found four real defects (W-10).**
   A `linux` job builds the core and both host kits with **gcc *and* clang** and runs the
@@ -651,6 +682,76 @@ into a 0.6 host (and vice versa) — recompile both sides together.
 
 ### Fixed
 
+- **Unloading a Qt plugin no longer crashes the host when the unload is
+  dispatched from inside the kit's own event pump.** A Qt host drives the
+  plugin with `pi_plugin_on_idle()`, and that call pumps host events through
+  `processEvents()`. The host's zero-interval idle timer means the process
+  spends most of its wall-clock time inside that nested pump, so a click on
+  the host's "Unload" button is usually dispatched *there*: the seven-step
+  teardown runs reentrantly, and its `pi_plugin_module_unload()` calls
+  `FreeLibrary()` on the plugin DLL - which also unmaps the kit DLL, since the
+  kit is only the plugin's dependency and its reference count drops to zero.
+  Windows does not defer the unmap for a thread that is executing inside the
+  module, so when `processEvents()` returned, execution continued at a return
+  address in `pi_plugin_qt_on_idle()` - now unmapped. Windows Error Reporting
+  recorded exception 0xc0000005 with the faulting module reported as
+  `piplugin_qt.dll_unloaded`, Release RVA 0x12c6 and Debug RVA 0x52bb - both
+  the epilogue right after that `processEvents()` call - and the host log
+  stopped at the last unload line with nothing after it. `--selftest` could
+  never see this: no user input arrives during its pump, so the repro needs a
+  real click while the pump is hot.
+
+  The fix is in the kit, not the host. Before the first view is created - the
+  first moment kit code can sit on the stack while host code runs below it -
+  the kit pins its own module with `GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN)`.
+  From then on the module stays mapped until process exit, the same way a Qt
+  host's own Qt DLLs stay mapped, so any reentrant unload unwinds through
+  mapped code. The seven-step unload sequence is still what destroys every Qt
+  object before the plugin's module goes away; the pin only keeps the kit's
+  code alive across the unwind. A load - unload - load cycle reuses the same
+  module state instead of remapping the kit.
+
+  Cost: the kit DLL and the Qt runtime it shares stay resident for the rest of
+  the process, tens of kilobytes of code. Verified by driving the real GUI:
+  unload, reload and a second unload clicked while the pump was hot - two full
+  teardowns with the `FreeLibrary()` included - with the host alive throughout
+  and no new crash record in the event log; ctest passes in both
+  configurations. The imgui plugin in the same host does not pump from
+  `on_idle()`, so it never had this exposure.
+
+- **A Qt host can run a Qt plugin through the adapter kit again (W-06 revisited).**
+  The recorded conclusion was that the combination is "unusable, use direct
+  integration instead", and it was treated as a Qt limitation. It was not: the
+  kit called `new QApplication` unconditionally, so in a host that already owned
+  one the trace stopped at `attach: enter` and never reached the plugin's widget
+  factory. Qt does allow only one application object per process, but that never
+  required the kit to own it - `g_app` was only ever created, destroyed and
+  null-checked, while every actual Qt drive point (`processEvents` in
+  `on_idle`, `postEvent` in the post marshaller) already went through
+  `QCoreApplication::instance()`. The kit now records `g_app_owned`: an existing
+  application is adopted (thread recorded, object never destroyed), and only one
+  the kit created is torn down with the last view. Both routes are valid now -
+  the kit for plugins that must also load into non-Qt hosts, direct integration
+  for plugins that only serve Qt hosts - and which to use is a packaging
+  decision, not a capability one.
+
+  Two things measured while doing it, both recorded where they bite.
+  `qobject_cast<QApplication*>` on the existing application is **not** usable
+  here: the kit is a separate DLL and the host may bring its own copy of Qt's
+  static RTTI data, and the result was a deadlock inside `attach` whose trace
+  looked exactly like the old symptom - `QObject::inherits("QApplication")`
+  compares meta-object names and works across the boundary. And an incremental
+  build can leave a stale kit DLL in `bin/<Config>` that the next `ctest` run
+  picks up, which is how a "restored but still red" state appeared; a
+  `--clean-first` rebuild is what makes the result trustworthy.
+
+  Regression: `qt_host_loads_qt_plugin` (Qt host × Qt plugin, attach through the
+  kit, detach, full seven-step unload, exit code as the verdict - the GUI host
+  gets a `--selftest` path because otherwise nothing can assert on unload).
+  Verified by breaking adoption on purpose: forcing a second `QApplication`
+  makes the case hang, which is the behaviour that used to be called
+  "unusable".
+
 - **The package verification could go green without having tested the pin (ECO-04).**
   Two things phase C of `scripts/verify_package.ps1` looked at that were not the thing it
   claimed to prove. *The pin.* The phase fetched `external/pibase` only when the directory
@@ -767,161 +868,62 @@ into a 0.6 host (and vice versa) — recompile both sides together.
   The path now saves and restores the host's context. (Found while chasing the
   crash above; it was not that crash's cause, but it is wrong for imgui hosts.)
 
+## [0.5.0]
+
+> **No release exists for this version.** The bump landed in the tree on
+> 2026-09-24, but 0.6.0 followed before a release was cut, and no `v0.5.0` tag
+> exists in this repository. Everything the entry below describes therefore
+> ships in 0.6.0, together with the entries there. `0.5` remains a value a
+> plugin may declare in `api_version`, but a module built against 0.5 is not
+> ABI-compatible with 0.6.0 (see the break above) and must be rebuilt - the
+> ordinary pre-1.0 rule this file opens with.
+
 ### Changed
 
-- **The family entry is now the documented one, and it is actually verified (ECO-04).** This
-  repository documented `find_package(pi)` + `pi::plugin` as the way to consume the install
-  tree, but the consumer fixture - and with it all three verification phases - used
-  `find_package(piplugin)`, so the documented entry was never executed by anything. It now
-  follows the family convention the sibling projects use
-  (`find_package(dcs COMPONENTS baseutils)` -> `dcs::baseutils`):
-  `find_package(pi REQUIRED COMPONENTS base plugin plugin_host ...)`, where a component name
-  is the member of `pi::<member>` and `base` names the root layer. Making it the tested
-  entry surfaced two real defects. The umbrella read its component list from
-  `pi_FIND_COMPONENTS` instead of `${CMAKE_FIND_PACKAGE_NAME}_FIND_COMPONENTS`, so
-  `find_package(piplugin COMPONENTS ...)` silently ignored every component request. And the
-  failure guard added with the pibase version range tested `<pkg>_FOUND`, which
-  `find_package()` sets to true only *after* the config file has finished: during processing
-  it is empty, so the guard fired on success and skipped every optional component (the
-  install-tree consumer then died compiling `pi_event_router.h`). The core config now
-  reports its own `PI_PLUGIN_CORE_IMPORTED`, unknown components are refused with the list of
-  the known ones, and `src/cmake/piForwardConfig.cmake.in` no longer sets `pi_FOUND TRUE`
-  unconditionally - that would have erased the umbrella's own verdict. Phases A and C of
-  `scripts/verify_package.ps1` pin the family entry and phase B the package-name entry (a
-  conan package has no `lib/cmake/pi/`), and the consumer now links `pi::base` explicitly
-  instead of relying on it arriving through `pi::plugin`.
+- **This library's own names now carry its own prefix, and the vocabulary shared
+  across the family moved out to the base layer `pibase`.** Two changes that
+  belong in one entry, because the first is what made the second visible.
 
-- **The family root layer's pin lived in four places, and none of them was compared with
-  another (ECO-04).** The commit `scripts/fetch_pibase.ps1` checked out, the version
-  `conanfile.py` required, whatever CI cloned, and - on the consumer side - nothing at all.
-  They now read one file, `pibase.pin` at the repository root, which holds the full
-  40-character commit (a shortened id cannot be fetched by itself, and CI fetches exactly
-  that commit) plus the version that commit declares; `fetch_pibase.ps1` compares the
-  checkout's `PI_BASE_VERSION_STRING` against the pin, so the file cannot claim one version
-  while pinning a commit that declares another, and `-RequirePin` still moves a checkout
-  that sits somewhere else back onto the pin. The recipe reads the pin through Conan 2's
-  `exports`, not `exports_sources`: `requirements()` runs while the cache recipe folder
-  holds only the recipe, so an exported *source* is not there yet, and registering it only
-  in `exports_sources` fails the graph step with `pibase.pin not found`. CI stopped
-  following pibase's default branch - it fetches the pinned commit and refuses a commit
-  whose version contradicts the pin - so a green pipeline and a green local run now verify
-  the same base layer.
+  *Names.* Every identifier this library defines is now `pi_plugin_*` (functions)
+  / `PiPlugin*` (types) / `PI_PLUGIN_*` (macros). The bare `pi_` / `Pi` / `PI_`
+  prefix is reserved for vocabulary the whole family shares, so a reader can tell
+  from the identifier alone whether a name is family-level or this library's. In
+  practice everything a host or plugin author writes is affected:
+  `pi_module_load` -> `pi_plugin_module_load`, `PiServiceOption` ->
+  `PiPluginServiceOption`, `PI_CAP_OPTIONAL` -> `PI_PLUGIN_CAP_OPTIONAL`,
+  `pi_event_deliver` -> `pi_plugin_event_deliver`. `PI_EXPORT` becomes
+  `PI_PLUGIN_API`, and `PI_PLUGIN_EXPORT` (which exports a *plugin's* entry point)
+  becomes `PI_PLUGIN_ENTRY_EXPORT` so it stops reading like its new neighbour.
+  Not renamed, because they were already right: `pi_plugin_entry`,
+  `PI_PLUGIN_API_VERSION`, `PiPluginDescriptor`, `IPiPluginFactory`, and the
+  `pi_plugin_*.h` file names.
 
-- **The installed package config accepted any pibase of the same major version.** It
-  stated no range at all, and the range cannot come from `find_package(pibase <version>)`:
-  pibase's own version file (`COMPATIBILITY SameMajorVersion`) and the one Conan's
-  CMakeDeps writes are both SameMajorVersion, so `0.1` accepts `0.2.0` - the release that
-  may rename things. `pipluginConfig.cmake` now carries the range it was built against
-  (from `pibase.pin`, via `src/piplugin/CMakeLists.txt`) and reports a mismatch as "package
-  not found", the way CMake's own version check does. The comparison sits **after** the
-  targets include on purpose: placed before it, its early return leaves `pi::plugin`
-  undefined and the umbrella's optional-component targets overwrite the message with
-  "missing imported targets" - which is what the first attempt did, and how it was found
-  (a prefix whose pibase reports 0.2.0 now stops with "piplugin was built against pibase
-  0.1.0 (accepts >= 0.1.0, < 0.2.0), but pibase 0.2.0 was found").
+  *Layer.* The family-level vocabulary - the result-code list, `PiGuid`,
+  `PiNativeWindow`, `IPiUnknown` with its reference counting and `PI_IID_UNKNOWN`,
+  and the ABI/platform plumbing (`PI_CALL`, `PI_EXPORT`, `PI_IMPORT`,
+  `PI_LOCAL`, `PI_PLATFORM_*`) - now comes from the header-only `pibase` package
+  as `<pibase/pi_base.h>`. `pi_plugin_unknown.h` is gone: its entire contents
+  were family vocabulary. Six symbols therefore leave this library's export
+  surface - `pi_guid_equal`, `pi_refcounted_init`,
+  `pi_refcounted_init_with_destroy`, `pi_refcounted_add_ref`,
+  `pi_refcounted_release` and the `PI_IID_UNKNOWN` data symbol - because they
+  are `static inline` or header constants now. Consumers need
+  `find_package(pibase)` (or the Conan package) reachable; the exported target
+  already carries that dependency.
 
-- **The default install prefix is the build system's job now (W-09).** It used to be
-  pinned by a hand-written `conan-default-local` preset living in the committed
-  `CMakeUserPresets.json`, which meant only somebody who kept that file got the sane
-  default (`<build>/install`) instead of `C:/Program Files/piplugin` - where an
-  unprivileged `cmake --install` fails outright (ECO-04). That file is no longer
-  tracked (see the W-09 entry under *Added*), so the pin moved into the root
-  `CMakeLists.txt`: when CMake itself initialized the prefix
-  (`CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT`), it becomes `<build>/install`, and
-  an explicit prefix from the user, Conan or a toolchain is still respected verbatim.
-  All three flows - Conan, plain CMake, cpack - now behave the same way.
+  The result-code partition that previously existed only in prose is now
+  recorded in the header with the codes: app and plugin error codes take values
+  <= -100, and an interface that needs an "accepted, result later" success state
+  must introduce a **positive** result code, because `PI_SUCCEEDED` /
+  `PI_FAILED` decide by sign and a negative "pending" would make `PI_FAILED`
+  answer its own question wrongly.
 
-- **Qt is no longer hard-coded (ECO-05).** See the 0.4.0 entry for the switch
-  description - it landed after that section was written, so it is recorded here:
-  the discovery order is `PI_QT_PREFIX` -> `Qt5_DIR`/`CMAKE_PREFIX_PATH` (including
-  the environment, and PATH on Windows), the maintainer's usual location is only a
-  hint when nothing else is given, and a missing Qt disables the four Qt targets
-  with an actionable message instead of breaking the configure.
-
-- **The documents were audited against the repository, and the eleven places where
-  they disagreed were fixed.** A full pass compared every statement that can be
-  checked against what is actually in the tree. The unit suite is **210** assertions
-  now (plus `unit_threads` 70 and `unit_cpp` 52), not the 109 that `README.md`,
-  `docs/README.en.md` and `docs/todo/tests.md` still claimed; `ctest` is 21 cases.
-  `host_kits/core/pi_host_session.h` still said the `api_version` gate had not landed
-  and that `pi_api_version_compatible` did not exist - it is in `pi_host_session_load`
-  with a ctest case; `docs/design/architecture.md` still quoted the hard-coded Qt
-  path that ECO-05 removed, still said "three hosts and two plugins", and still
-  labelled three IIDs "1.1.0 additions" (a version this project never had, and one
-  `src/pi_plugin_unknown.c` comment repeated). `docs/todo/README.md`'s summary still
-  listed W-07/W-08/W-09 as open work that the topic files had already closed.
-  Tracked files - including four comments in `host_kits/` - pointed at the release
-  roadmap and the dispatch board, both of which are untracked working documents, so
-  a fresh clone got a dead link; those references now point at `host_kits/README.md`
-  and the equivalent design notes instead. (Both files stay untracked on purpose.) `docs/tutorial/quickstart.md`'s FAQ numbered its entries 4.1-4.8 under a
-  "5. Common problems" heading, and its CI section described one job where there are
-  three. The English README had neither the preset-based configure nor the
-  `examples/` row. `docs/todo/tests.md` #7 pointed at a `g_frameLatencyWaitable` in
-  the test host; it lives in `host_kits/dx11` now. Two gaps in the roadmap's mapping
-  table were closed: `build.md` #6 (library naming) had no mapping at all, and
-  `build.md` #1's "Conan package ships no LICENSE" leftover was silently resolved by
-  W-08. Freeze-review finding F6 is fixed, so it moved from "open before 1.0" to
-  "fixed". Nothing in the code changed except two comments.
-
-- **The conventions behind these documents are in the repository now, and two
-  build/test traps are written down.** `CONTRIBUTING.md` records what until now
-  lived only in a private working note: the `docs/design` / `docs/tutorial` /
-  `docs/todo` split and how to tell them apart, the rule that a finished todo item
-  hands its general knowledge to a standalone `docs/design/` document and keeps
-  only a conclusion plus a link, the language split (`docs/` Chinese,
-  `CHANGELOG.md` English, English conventional commit subjects), and the commit
-  discipline (explicit pathspecs, never `git add -A`, the one-off planning
-  documents stay untracked so tracked documents must not name them, `.workbuddy/`
-  stays ignored). `docs/tutorial/quickstart.md` gained 5.9 - `cmake --build` can
-  stall silently after the root `CMakeLists.txt` changes, because the build first
-  triggers a nested CMake regeneration; configure explicitly once and it proceeds
-  - and a note that `verify.ps1`'s documentation-drift step reports a false failure
-  outside a git checkout, since it scans `git ls-files '*.md'`.
-  `scripts/verify_asan.ps1`'s header now names the two log lines that are expected
-  noise (LNK4044 / LNK4300) and how a startup failure presents itself - every case
-  failing its regex and `0% tests passed`, which reads like broken assertions
-  rather than a runtime that never started. `docs/todo/tests.md` #4 records the
-  environmental degradation that makes the imgui cases time out in a long session
-  - which is why a change is evidenced by one full `ctest` run taken right after
-  it, not by re-running later.
-  `scripts/probe_x11_native_window.sh` is the Xlib probe behind
-  `docs/todo/platform.md` #5, committed so the next change to `PiNativeWindow`
-  can re-run it instead of trusting a number in a document.
-
-- **The documents are a snapshot of the repository again, not an archive.** The five
-  topic todo files were 79-91% finished-item text: each entry kept the wording of the
-  plan it replaced underneath its status note. That was history living in live
-  documents, and it cost real money in the last audit - the preserved text is exactly
-  where the stale "109 assertions", "no CI configuration" and "the api_version gate has
-  not landed" statements were found. A finished entry now carries only what is true
-  today: a `> **结论**` block saying what exists and where it is verified, plus a
-  pointer at the design document that owns the mechanism. Everything else moved:
-  general knowledge into `docs/design/` (the Xlib probe behind `platform.md` #5 is
-  `scripts/probe_x11_native_window.sh` now, and the "why two distinct plugin modules"
-  rationale behind the imgui concurrency case reached `docs/design/adapter-spec.md`
-  §8), evidence into the entry point that reproduces it (the ASan log-reading notes
-  live in `scripts/verify_asan.ps1`'s header), and the rest of the plan into git and
-  into this file. Open items that were buried inside finished entries are entries of
-  their own now: `build.md` #8 (the three packaging leftovers) and #9 (the
-  unscheduled toolchain-file question). `docs/todo/README.md` is the list of open
-  items plus the calls only the maintainer can make - the four pending decisions that
-  until now existed only in an untracked dispatch board (ABI 2.0 timing, the
-  clang-tidy check set, Qt runtime redistribution, the dual-home contingency) are in
-  the tracked tree for the first time. `docs/todo/install-design-review-prompt.md` is
-  deleted: it was a spent prompt for an external model, and its own header said the
-  situation it described no longer held.
-
-- **The documentation-drift check has no hiding place left.** Its done-marker
-  exemption existed for one reason - to let the todo files keep that finished-item
-  wording - so the exemption, the `done_markers` key and the paragraph in
-  `doc_drift_rules.json` that explained it are gone. A finished entry is a statement
-  about today and is checked like any other sentence; `CHANGELOG.md` stays excluded
-  because it is the one document whose subject is the past. The check was run with
-  the exemption disabled before removing it (clean either way) and after removing it:
-  clean over 36 scanned documents.
-
-Nothing yet. Add entries here as work lands; they move under the next version
-when it is cut.
+  *Rebuild everything together.* The entry point's name is unchanged
+  (`pi_plugin_entry` is still `pi_plugin_entry`), but the names of the exported
+  symbols a plugin imports changed, so a module built against 0.4 will not load
+  into a 0.5 host. That is the ordinary pre-1.0 rule above: hosts and plugins
+  move as a set across an `x` release. Nothing about the vtable layouts, the
+  descriptor layout, or the descriptor's `api_version` semantics changed.
 
 ## [0.4.0] - 2026-09-23
 
