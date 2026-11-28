@@ -47,7 +47,7 @@ own.
 Nothing yet. Add entries here as work lands; they move under the next version
 when it is cut.
 
-## [0.6.0]
+## [0.6.0] - 2026-11-28
 
 ### Breaking — plugins and hosts must be rebuilt together
 
