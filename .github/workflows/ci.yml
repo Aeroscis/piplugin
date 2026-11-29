@@ -61,7 +61,7 @@ jobs:
         run: conan profile detect --force
 
       # pibase is a separate package with no server behind it, so it is created from
-      # source here - that is what keeps this pipeline self-sufficient. The commit
+      # source here - that is what keeps this pipeline self-sufficient. The ref
       # comes from pibase.pin, the file scripts/fetch_pibase.ps1, conanfile.py and
       # the installed package config all read: a pipeline that follows a branch
       # verifies a different base layer than every local run does, and then goes red
@@ -77,15 +77,16 @@ jobs:
           $want = (Select-String -Path pibase.pin -Pattern '^version=(\S+)' -ErrorAction Stop).Matches[0].Groups[1].Value
           git init -q ../pibase
           git -C ../pibase remote add origin https://github.com/Aeroscis/pibase.git
-          # --depth 1 cannot reach an arbitrary commit by itself; asking for the sha
-          # directly can (GitHub serves it), with a full fetch as the fallback.
+          # The pin is a release tag, and a shallow fetch can take a named ref
+          # directly; a full fetch is the fallback for anything not served that
+          # way (say, a bare commit id left in an older pin).
           git -C ../pibase fetch -q --depth 1 origin $pin
           if ($LASTEXITCODE -ne 0) { git -C ../pibase fetch -q origin }
           git -C ../pibase checkout -q --detach $pin
           if ($LASTEXITCODE -ne 0) { throw "cannot check out pibase $pin" }
           # The pin names a version as well, and this is the cheap place to notice
-          # that the pinned commit declares a different one: scripts/fetch_pibase.ps1
-          # makes the same comparison on a developer machine.
+          # that the pinned revision declares a different one:
+          # scripts/fetch_pibase.ps1 makes the same comparison on a developer machine.
           $got = (Select-String -Path ../pibase/include/pibase/pi_base.h -Pattern 'PI_BASE_VERSION_STRING\s+"([^"]+)"').Matches[0].Groups[1].Value
           if ($want -ne $got) { throw "pibase.pin names version $want, but the pinned commit declares '$got'" }
           conan create ../pibase --build=missing -s build_type=Debug
@@ -146,7 +147,7 @@ jobs:
         run: conan profile detect --force
 
       # pibase is a separate package with no server behind it, so it is created from
-      # source here - that is what keeps this pipeline self-sufficient. The commit
+      # source here - that is what keeps this pipeline self-sufficient. The ref
       # comes from pibase.pin, the file scripts/fetch_pibase.ps1, conanfile.py and
       # the installed package config all read: a pipeline that follows a branch
       # verifies a different base layer than every local run does, and then goes red
@@ -162,15 +163,16 @@ jobs:
           $want = (Select-String -Path pibase.pin -Pattern '^version=(\S+)' -ErrorAction Stop).Matches[0].Groups[1].Value
           git init -q ../pibase
           git -C ../pibase remote add origin https://github.com/Aeroscis/pibase.git
-          # --depth 1 cannot reach an arbitrary commit by itself; asking for the sha
-          # directly can (GitHub serves it), with a full fetch as the fallback.
+          # The pin is a release tag, and a shallow fetch can take a named ref
+          # directly; a full fetch is the fallback for anything not served that
+          # way (say, a bare commit id left in an older pin).
           git -C ../pibase fetch -q --depth 1 origin $pin
           if ($LASTEXITCODE -ne 0) { git -C ../pibase fetch -q origin }
           git -C ../pibase checkout -q --detach $pin
           if ($LASTEXITCODE -ne 0) { throw "cannot check out pibase $pin" }
           # The pin names a version as well, and this is the cheap place to notice
-          # that the pinned commit declares a different one: scripts/fetch_pibase.ps1
-          # makes the same comparison on a developer machine.
+          # that the pinned revision declares a different one:
+          # scripts/fetch_pibase.ps1 makes the same comparison on a developer machine.
           $got = (Select-String -Path ../pibase/include/pibase/pi_base.h -Pattern 'PI_BASE_VERSION_STRING\s+"([^"]+)"').Matches[0].Groups[1].Value
           if ($want -ne $got) { throw "pibase.pin names version $want, but the pinned commit declares '$got'" }
           conan create ../pibase --build=missing -s build_type=Debug

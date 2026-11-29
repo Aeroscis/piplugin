@@ -6,10 +6,11 @@
 # can cache the checkout.
 #
 # The checkout lands in <repo>/external/pibase, which is git-ignored, and is
-# pinned to a commit - a branch would make builds unreproducible. The pin itself
-# lives in <repo>/pibase.pin, not here: that is the one file the Conan recipe and
-# the package config read as well, and a pin written in four places is four pins.
-# Override with -Ref once pibase starts tagging releases (a tag is the better pin).
+# pinned to a release tag - a branch would make builds unreproducible. The pin
+# itself lives in <repo>/pibase.pin, not here: that is the one file the Conan
+# recipe and the package config read as well, and a pin written in four places
+# is four pins. Override with -Ref to float (say, -Ref main) or to test an
+# untagged revision.
 #
 # A pin that is compared against nothing is decoration, so an existing checkout
 # is checked against it: the pin is resolved inside that clone and compared with
@@ -95,9 +96,9 @@ function Assert-PinVersion([string]$path, [string]$expected, [bool]$strict) {
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Dest)   { $Dest   = Join-Path $repoRoot "external\pibase" }
-# gitee by default: it is this repository's origin, and GitHub over HTTPS is not
-# reachable from every machine that builds this project (SSH is, HTTPS is not).
-if (-not $Remote) { $Remote = "https://gitee.com/Aeroscis/pibase.git" }
+# GitHub by default: since the 0.1.0 public release it is pibase's canonical
+# home (Gitee is the mirror and can lag behind it).
+if (-not $Remote) { $Remote = "https://github.com/Aeroscis/pibase.git" }
 # The commit is not written here: pibase.pin at the repository root is the single
 # place it lives, together with the version that commit declares, and the Conan
 # recipe and the package config are built from the same file.
